@@ -251,6 +251,21 @@ cofactored equation give the same result.
 
 ## Changes
 
+**Unreleased, 2026-11-28 (after `0d5552b`): a secret put in the case does not come out of the checker.** The case is
+public material; a secret enters only by mistake, as a private key member of a JWK or as a key or a password put where
+a name goes. Measured on `0d5552b` (CPython 3.11.2, `test_secrets.py`, a canary searched raw, hex, decimal, base64 and
+base64url in the receipt and on stderr): 14 of 20 such cases repeated it in the receipt (a kid in `notes` or in
+`duplicate kid`; the name of an unknown member of the case, of `accepted_record`, of a JWK, of the JWS object, of the
+protected header, of the signed payload; a delegated party; a parameter in both headers; a duplicate member name, in
+the case and in the protected header), and the path of a case file that could not be read was repeated
+(`No such file or directory: '…'`). A JWK with `d` (or `k`) was used as a key and the member listed as ignored. Now:
+(1) a name taken from the input is repeated up to 32 characters, a longer one as `<a name of N characters>`; (2) a
+JWK holding a private key member (`d`, RFC 8037 Section 2 and RFC 7518 Section 6.2.2.1; `p`, `q`, `dp`, `dq`, `qi`,
+`oth`, RFC 7518 Section 6.3.2; `k`, Section 6.4.1) is `input_error`, its value never repeated; (3) a reading error
+says `not UTF-8 (RFC 8259 8.1)` or the system's reason, without the bytes or the file name. No verdict of the vectors
+changes. `test_secrets.py` (CI job `secrets`: Linux, macOS, Windows, Python 3.9 to 3.14; also in the `tests` loop):
+8 tests, 17 failures on `0d5552b`. The CI now runs on every branch, not only on `main`.
+
 **2026-10-13 (after `6a137d0`): sentence 9, mixed-order keys and `R`; what a cut bytecode cache does to an import.** (1) A trust-material
 key of mixed order is now `key_unresolved` (sentence 9, as sentence 4; it was used as a key), and `verify` refuses a
 mixed-order `A` or `R` (see "Inputs the README now settles"). The 50 vectors at `9d4cf2c`: 47/50 at `6a137d0`, 49/50

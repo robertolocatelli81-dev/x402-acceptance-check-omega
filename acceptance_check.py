@@ -57,10 +57,37 @@ PAYLOAD_MEMBERS = {"acceptance_version", "accepted_at", "accepted_record_sha256"
 HEADER_UNDERSTOOD = {"alg", "kid"}
 MAX_DEPTH = 64                                         # our limit; the grammar itself needs 3 levels
 JWK_UNDERSTOOD = {"kty", "crv", "kid", "x"}
+# Private key members of a JWK: "d" of an OKP key (RFC 8037 2) and of an EC key (RFC 7518 6.2.2.1), the RSA private
+# members (RFC 7518 6.3.2), "k" of a symmetric key (RFC 7518 6.4.1). A trust material holds public keys only: a key
+# that holds one of these is refused, not ignored, and its value is never repeated.
+JWK_PRIVATE = ("d", "p", "q", "dp", "dq", "qi", "oth", "k")
+NAME_SHOWN = 32       # a name taken from the input is repeated up to this length; a longer one by its length only
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _B64URL = re.compile(r"[A-Za-z0-9_-]*")
 _TS = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z")
+
+
+def _named(s, quoted=False):
+    """A member name or kid taken from the input, as a reason or a note repeats it: up to NAME_SHOWN characters as
+    written (quoted: its repr), a longer one by its length only, so that a key put where a name goes does not come
+    out (2026-11-28)."""
+    if isinstance(s, str) and len(s) <= NAME_SHOWN:
+        return repr(s) if quoted else s
+    return "<a name of %d characters>" % len(s)
+
+
+def _names(names):
+    return "[" + ", ".join(_named(k, True) for k in sorted(names)) + "]"
+
+
+def _why(e):
+    """The reason of a reading error, without the bytes or the file name it may carry."""
+    if isinstance(e, UnicodeError):
+        return "not UTF-8 (RFC 8259 8.1)"
+    if isinstance(e, OSError):
+        return e.strerror or type(e).__name__
+    return str(e)
 
 
 class InputError(Exception):
@@ -122,7 +149,7 @@ def strict_json(text):
         obj = json.loads(text, object_pairs_hook=_no_dup_pairs, parse_constant=_bad_constant,
                          parse_int=_Number, parse_float=_Number)
     except _Dup as e:
-        raise ValueError("duplicate member name %r" % (e.args[0],))
+        raise ValueError("duplicate member name %s" % _named(e.args[0], True))
     except RecursionError:            # not reachable under MAX_DEPTH; kept so that no input can raise it
         raise ValueError("JSON nested too deeply")
     _check_strings(obj)
@@ -213,13 +240,13 @@ def _validate_inputs(case, notes):
         raise InputError("case is not a JSON object")
     extra = set(case) - CASE_MEMBERS
     if extra:
-        raise InputError("unknown case member(s): %s" % sorted(extra))
+        raise InputError("unknown case member(s): %s" % _names(extra))
     rec = case.get("accepted_record")
     if not isinstance(rec, dict):
         raise InputError("accepted_record absent or not an object")
     extra = set(rec) - RECORD_MEMBERS
     if extra:
-        raise InputError("unknown accepted_record member(s): %s" % sorted(extra))
+        raise InputError("unknown accepted_record member(s): %s" % _names(extra))
     missing = RECORD_REQUIRED - set(rec)
     if missing:
         raise InputError("accepted_record lacks %s" % sorted(missing))
@@ -247,11 +274,15 @@ def _validate_inputs(case, notes):
                 raise InputError("trust_material.keys[%d] is not an object" % i)
             if jwk.get("kty") != "OKP" or jwk.get("crv") != "Ed25519":
                 raise InputError("trust_material.keys[%d] is not an OKP/Ed25519 JWK" % i)
+            private = [k for k in JWK_PRIVATE if k in jwk]
+            if private:
+                raise InputError("trust_material.keys[%d] holds private key member(s) %s: a trust material holds "
+                                 "public keys only (RFC 8037 2, RFC 7518 6)" % (i, private))
             kid = jwk.get("kid")
             if not isinstance(kid, str) or kid == "":
                 raise InputError("trust_material.keys[%d].kid absent, empty or not a string" % i)
             if kid in keys:
-                raise InputError("duplicate kid %r in trust_material" % kid)
+                raise InputError("duplicate kid %s in trust_material" % _named(kid, True))
             try:
                 x = b64url_strict(jwk.get("x"))
             except ValueError as e:
@@ -259,17 +290,17 @@ def _validate_inputs(case, notes):
             if len(x) != 32:
                 raise InputError("trust_material.keys[%d].x is not 32 octets (RFC 8037 2)" % i)
             for k in sorted(set(jwk) - JWK_UNDERSTOOD):
-                notes.append("jwk_member_ignored:%s:%s (RFC 7517 section 4)" % (kid, k))
+                notes.append("jwk_member_ignored:%s:%s (RFC 7517 section 4)" % (_named(kid), _named(k)))
             problem = ed.key_problem(x)
             if problem in ("small-order point", "mixed-order point"):
                 # README sentences 4 and 9: a small-order or mixed-order key is not a key of the confirming
                 # party (key_unresolved).
-                notes.append("trust_material_key_unusable:%s: %s" % (kid, problem))
+                notes.append("trust_material_key_unusable:%s: %s" % (_named(kid), problem))
                 keys[kid] = None
             else:
                 if problem is not None:
                     # RFC 8032 5.1.7 step 1: if the public key does not decode, the signature is invalid.
-                    notes.append("trust_material_key_undecodable:%s: %s" % (kid, problem))
+                    notes.append("trust_material_key_undecodable:%s: %s" % (_named(kid), problem))
                 keys[kid] = x
 
     deleg = None
@@ -279,9 +310,9 @@ def _validate_inputs(case, notes):
             raise InputError("delegation is not an object")
         for party, kids in deleg.items():
             if party == "" or not isinstance(kids, list) or not all(isinstance(k, str) and k for k in kids):
-                raise InputError("delegation[%r] must be a list of non-empty kid strings" % party)
+                raise InputError("delegation[%s] must be a list of non-empty kid strings" % _named(party, True))
             if len(set(kids)) != len(kids):
-                raise InputError("delegation[%r] lists a kid twice" % party)
+                raise InputError("delegation[%s] lists a kid twice" % _named(party, True))
 
     if "acceptance" in case:
         if keys is None:
@@ -323,7 +354,7 @@ def check(case, *, sig_invalid_as_token=False, sha256_any_string=False, disposit
         reasons.append("acceptance is not a JWS JSON object")
     else:
         for k in sorted(set(env) - ENVELOPE_MEMBERS - {"signatures"}):
-            notes.append("jws_member_ignored:%s (RFC 7515 section 7.2.1)" % k)
+            notes.append("jws_member_ignored:%s (RFC 7515 section 7.2.1)" % _named(k))
         if "signatures" in env:
             reasons.append("signatures present: not the flattened syntax (RFC 7515 7.2.2)")
         for m in ("protected", "payload", "signature"):
@@ -341,7 +372,7 @@ def check(case, *, sig_invalid_as_token=False, sha256_any_string=False, disposit
                         if not isinstance(hdr, dict):
                             raise ValueError("protected header is not a JSON object")
                     except (ValueError, UnicodeError) as e:
-                        reasons.append("protected header: %s" % e)
+                        reasons.append("protected header: %s" % _why(e))
                         hdr = None
         uhdr = env.get("header", {})
         if not isinstance(uhdr, dict):
@@ -350,7 +381,7 @@ def check(case, *, sig_invalid_as_token=False, sha256_any_string=False, disposit
         if hdr is not None:
             both = sorted(set(hdr) & set(uhdr))
             if both:
-                reasons.append("header parameter(s) %s in both protected and header (RFC 7515 7.2.1: disjoint)" % both)
+                reasons.append("header parameter(s) %s in both protected and header (RFC 7515 7.2.1: disjoint)" % _names(both))
             if "crit" in uhdr:
                 reasons.append("crit in the unprotected header (RFC 7515 4.1.11: protected header only)")
             jose = dict(uhdr)
@@ -362,7 +393,7 @@ def check(case, *, sig_invalid_as_token=False, sha256_any_string=False, disposit
             if "crit" in hdr:
                 reasons.append("crit present: this checker understands no header extension (RFC 7515 4.1.11)")
             for k in sorted(set(jose) - HEADER_UNDERSTOOD - {"crit"}):
-                notes.append("header_parameter_ignored:%s (RFC 7515 section 4)" % k)
+                notes.append("header_parameter_ignored:%s (RFC 7515 section 4)" % _named(k))
             hdr = jose
     if reasons:
         return _report("malformed", ["acceptance_member_invalid"], notes=notes, reasons=reasons)
@@ -386,14 +417,14 @@ def check(case, *, sig_invalid_as_token=False, sha256_any_string=False, disposit
             raise ValueError("payload is not a JSON object")
     except (ValueError, UnicodeError) as e:                   # README sentence 2, found after the key step
         return _report("malformed", ["acceptance_member_invalid"], key_step=key_step, notes=notes,
-                       reasons=["payload: %s" % e])
+                       reasons=["payload: %s" % _why(e)])
 
     conds, reasons = [], []
     if pl.get("acceptance_version") != VERSION:                # README sentence 3 (report-all: our reading)
         conds.append("acceptance_member_invalid")
         reasons.append("acceptance_version absent, not a string, or not %r" % VERSION)
     for k in sorted(set(pl) - PAYLOAD_MEMBERS):                # README sentence 1
-        notes.append("acceptance_member_ignored:%s" % k)
+        notes.append("acceptance_member_ignored:%s" % _named(k))
 
     def typed_sha(name):
         v = pl.get(name)
@@ -583,7 +614,7 @@ def main(argv):
         with os.fdopen(fd, "rb") as f:
             case = strict_json(f.read().decode("utf-8"))
     except (OSError, ValueError, UnicodeError) as e:
-        rep = _report("input_error", reasons=["cannot read case: %s" % e])
+        rep = _report("input_error", reasons=["cannot read case: %s" % _why(e)])
     else:
         rep = check(case)
     try:

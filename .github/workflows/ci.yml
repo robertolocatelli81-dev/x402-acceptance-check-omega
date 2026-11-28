@@ -1,9 +1,23 @@
 name: ci
 on:
-  push:
-    branches: [main]
+  push:                                 # every branch (2026-11-28): a branch is checked before it reaches main
   pull_request:
 jobs:
+  secrets:
+    # test_secrets.py: a secret put in the case (a private JWK member, a key where a name goes) does not come out of
+    # the checker; standard library only, so on every system and every Python the checker supports.
+    runs-on: ${{ matrix.os == 'ubuntu' && (matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest') || matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu, macos-latest, windows-latest]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python test_secrets.py
   tests:
     # 3.9 has no setup-python build for ubuntu-26.04, which `ubuntu-latest` is becoming between 2026-10-19 and 2026-11-19
     # (actions/runner-images#14748): the floor runs on ubuntu-24.04, the other two on the current label
@@ -43,7 +57,7 @@ jobs:
       - name: Tests (each file exits non-zero on any failure)
         run: |
           set -e
-          for t in test_generativi test_nemesis test_ed25519 test_piccolo_ordine test_frase5 test_ricevuta; do
+          for t in test_generativi test_nemesis test_ed25519 test_piccolo_ordine test_frase5 test_ricevuta test_secrets; do
             echo "== $t"; python "$t.py" > "$RUNNER_TEMP/$t.log" 2>&1 || { tail -40 "$RUNNER_TEMP/$t.log"; exit 1; }
             tail -2 "$RUNNER_TEMP/$t.log"
           done
