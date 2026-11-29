@@ -74,6 +74,9 @@ def b64u(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
+UNDECODABLE = b"\x02" + b"\0" * 31      # y = 2: no point of the curve has it
+
+
 def small_order_jwk(kid):
     return {"kty": "OKP", "crv": "Ed25519", "kid": kid, "x": b64u(b"\x01" + b"\0" * 31)}   # the neutral point
 
@@ -206,7 +209,7 @@ class Canaries(Base):
         return json.loads(p.stdout)
 
     def test_each_case(self):
-        """fails on 0d5552b: 14 of the 20 cases repeat the canary in the receipt (CHANGELOG)."""
+        """fails on 0d5552b: 14 of the 20 cases repeat the canary in the receipt (README, Changes)."""
         for name, case, _ in CASES:
             with self.subTest(name):
                 rep = self.run_case(name, json.dumps(case))
@@ -223,6 +226,16 @@ class Canaries(Base):
         self.assertIn("jwk_member_ignored:%s:use (RFC 7517 section 4)" % ("x" * 32), rep["notes"])
         rep = ac.check(dict(tg.base_case(), zz="x"))
         self.assertEqual(rep["reasons"], ["unknown case member(s): ['zz']"])
+        names = ["n%d" % i for i in range(8)]              # several names: in order, whatever the order of the set
+        rep = ac.check(dict(tg.base_case(), **{n: "x" for n in reversed(names)}))
+        self.assertEqual(rep["reasons"], ["unknown case member(s): %s" % names])
+        # a key that does not decode (RFC 8032 5.1.3): the note names its kid by the same rule
+        undecodable = {"kty": "OKP", "crv": "Ed25519", "kid": KEYNAME, "x": b64u(UNDECODABLE)}
+        self.assertEqual(ed.key_problem(UNDECODABLE) not in (None, "small-order point", "mixed-order point"), True)
+        rep = ac.check(tg.base_case(trust_material=keys(undecodable)))
+        self.assertEqual([n for n in rep["notes"] if n.startswith("trust_material_key_undecodable:")],
+                         ["trust_material_key_undecodable:<a name of 43 characters>: " + ed.key_problem(UNDECODABLE)])
+        self.none("kid of a key that does not decode", json.dumps(rep))
 
     def test_a_private_key_member_is_refused(self):
         """fails on 0d5552b: the key was used, the member listed in notes as ignored."""
@@ -238,6 +251,7 @@ class Canaries(Base):
         p = self.cli(missing)
         self.none("missing file", p.stdout, p.stderr)
         self.assertEqual(json.loads(p.stdout)["result"], "input_error")
+        self.assertEqual(json.loads(p.stdout)["reasons"], ["cannot read case: " + os.strerror(2)])   # ENOENT, the system's words
         rep = self.run_case("not UTF-8", b"\xff" + SEED)
         self.assertEqual(rep["reasons"], ["cannot read case: not UTF-8 (RFC 8259 8.1)"])
 
