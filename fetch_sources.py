@@ -53,9 +53,20 @@ def main():
         if not os.path.exists(path):
             with urllib.request.urlopen(url, timeout=60) as r:
                 data = r.read()
-            with open(path + ".part", "wb") as f:
-                f.write(data)
-            os.replace(path + ".part", path)
+            # a new name opened with "x": a link planted at a fixed name is refused, never followed (class C25)
+            tmp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+            try:
+                with open(tmp, "xb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+            except FileExistsError:
+                raise   # the name was not ours: it stays where it is
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
+                raise
         with open(path, "rb") as f:
             got = hashlib.sha256(f.read()).hexdigest()
         ok = got == pin

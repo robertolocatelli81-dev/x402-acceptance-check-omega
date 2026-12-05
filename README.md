@@ -96,6 +96,7 @@ python3 acceptance_check.py CASE.json    # one case; exit 0 verified, 2 unknown/
 python3 test_generativi.py && python3 test_nemesis.py && python3 test_ed25519.py && python3 test_piccolo_ordine.py
 python3 test_frase5.py               # sentence 5: outcome_at of another form is malformed, after the key step
 python3 test_ricevuta.py             # the receipt is written whole, or exit 74 (real processes, no mocks)
+python3 test_tmp_new_name.py         # fetch_sources.py writes through a new temporary name: a link is not followed
 python3 controlli.py                 # positive controls: altered vectors, source mutants
 python3 mutanti_v2.py                # mutants of the lines changed on 2026-10-12, against the whole suite
 python3 mutanti_ricevuta.py          # mutants of the lines that write the receipt, against test_ricevuta.py

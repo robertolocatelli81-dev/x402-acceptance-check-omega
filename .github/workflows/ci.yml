@@ -18,6 +18,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python test_secrets.py
+      # standard library only as well: the temporary file of fetch_sources.py (exclusive open, cleanup) on every system
+      - run: python test_tmp_new_name.py
   tests:
     # 3.9 has no setup-python build for ubuntu-26.04, which `ubuntu-latest` is becoming between 2026-10-19 and 2026-11-19
     # (actions/runner-images#14748): the floor runs on ubuntu-24.04, the other two on the current label
@@ -57,7 +59,7 @@ jobs:
       - name: Tests (each file exits non-zero on any failure)
         run: |
           set -e
-          for t in test_generativi test_nemesis test_ed25519 test_piccolo_ordine test_frase5 test_ricevuta test_secrets; do
+          for t in test_generativi test_nemesis test_ed25519 test_piccolo_ordine test_frase5 test_ricevuta test_secrets test_tmp_new_name; do
             echo "== $t"; python "$t.py" > "$RUNNER_TEMP/$t.log" 2>&1 || { tail -40 "$RUNNER_TEMP/$t.log"; exit 1; }
             tail -2 "$RUNNER_TEMP/$t.log"
           done
